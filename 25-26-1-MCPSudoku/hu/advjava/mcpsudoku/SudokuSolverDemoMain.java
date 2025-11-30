@@ -10,14 +10,14 @@ public class SudokuSolverDemoMain {
         var puzzle = ExampleSudoku.EASY_1.getBoard();
 
         var solver = new SudokuSolverDLX(false);
-        boolean ok = solver.solve.test(puzzle);
+        boolean ok = solver.solve(puzzle);
         System.out.println("Solved: " + ok);
         if (ok) {
-            stream(puzzle).map(Arrays::toString).forEach(IO::println);
+            stream(puzzle).map(Arrays::toString).forEach(System.out::println);
         }
 
         // Count solutions example (limit to 2 to avoid huge runs)
-        // long count = solver.countSolutions(puzzle, 2);
-        // System.out.println("Solutions counted: " + count);
+         long count = solver.countSolutions(puzzle, 2);
+         System.out.println("Solutions counted: " + count);
     }
 }

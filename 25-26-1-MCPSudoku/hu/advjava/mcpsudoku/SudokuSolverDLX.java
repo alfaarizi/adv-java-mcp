@@ -1,12 +1,12 @@
 package hu.advjava.mcpsudoku;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
+import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * SudokuSolverDLX
@@ -67,6 +67,37 @@ public final class SudokuSolverDLX {
     private long solutionLimit;
     private Consumer<int[][]> solutionConsumer;
 
+    private final Supplier<Column> chooseColumnHeuristic = () -> {
+        // choose column with smallest size (min branching)
+        Column[] best = {null};
+        int[] min = {Integer.MAX_VALUE};
+        Stream.iterate((Column) header.R, c -> c != header, c -> (Column) c.R).forEach(c -> {
+            if (c.size < min[0]) {
+                min[0] = c.size;
+                best[0] = c;
+            }
+        });
+        return best[0];
+    };
+
+    private final Consumer<int[][]> applySolutionToBoard = board ->
+        IntStream.range(0, solutionPtr).forEach(i -> {
+            int rowId = solution[i];
+            board[optRowR[rowId]][optRowC[rowId]] = optRowD[rowId];
+        });
+
+    private final Consumer<int[][]> writeSolutionToBoard = board -> {
+        // start by clearing; then place all selected rows (givens + found)
+        IntStream.range(0, N).forEach(i -> Arrays.fill(board[i], 0));
+        applySolutionToBoard.accept(board);
+    };
+
+    private final BiConsumer<Node, Column> uncoverChain = (r, c) -> {
+        // helper for early stop unwinding
+        Stream.iterate(r.L, j -> j != r, j -> j.L).forEach(j -> uncover(j.C));
+        uncover(c);
+    };
+
     public SudokuSolverDLX(boolean randomize) {
         this.randomize = randomize;
         // Upper bound: each option has 4 ones -> total nodes = 729 * 4 = 2916, plus column headers
@@ -103,7 +134,7 @@ public final class SudokuSolverDLX {
         applyGivens(board);
 
         boolean solved = searchOne();
-        if (solved) writeSolutionToBoard(board);
+        if (solved) writeSolutionToBoard.accept(board);
         return solved;
     }
 
@@ -267,29 +298,39 @@ public final class SudokuSolverDLX {
                 int d = board[r][c];
                 if (d >= 1 && d <= 9) {
                     int rowId = (r * N2) + (c * N) + (d - 1);
-                    // find any node in that option’s row
-                    Node any = findAnyNodeForRow(rowId);
+                    // find any node in that option's row
+                    Node any = findAnyNodeForRow.apply(rowId);
                     if (any == null) throw new IllegalStateException("Internal error: row not found");
-                    selectRow(any);
+                    selectRow.accept(any);
                 }
             }
         }
     }
 
-    @Deprecated
-    private Node findAnyNodeForRow(int rowId) {
-        // We can find by scanning the column of (r,c) constraint. That column contains exactly 9 options for that cell,
-        // one of which matches our digit. But scanning all is fine since this runs only 81 times at most.
-        // Simpler: scan all columns’ vertical lists (still fast here). We'll do a targeted approach:
-
+    private final Function<Integer, Node> findAnyNodeForRow = rowId -> {
         // The (r,c) constraint column index for this rowId:
         int r = optRowR[rowId], c = optRowC[rowId];
         Column col = columns[cellCol(r, c)];
-        for (Node n = col.D; n != col; n = n.D) {
-            if (n.rowId == rowId) return n;
-        }
-        return null;
-    }
+        return Stream.iterate(col.D, n -> n != col, n -> n.D)
+                .filter(n -> n.rowId == rowId)
+                .findFirst()
+                .orElse(null);
+    };
+
+//    @Deprecated <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< REPLACED
+//    private Node findAnyNodeForRow(int rowId) {
+//        // We can find by scanning the column of (r,c) constraint. That column contains exactly 9 options for that cell,
+//        // one of which matches our digit. But scanning all is fine since this runs only 81 times at most.
+//        // Simpler: scan all columns' vertical lists (still fast here). We'll do a targeted approach:
+//
+//        // The (r,c) constraint column index for this rowId:
+//        int r = optRowR[rowId], c = optRowC[rowId];
+//        Column col = columns[cellCol(r, c)];
+//        for (Node n = col.D; n != col; n = n.D) {
+//            if (n.rowId == rowId) return n;
+//        }
+//        return null;
+//    }
 
     /* ===================== DLX cover/uncover ===================== */
 
@@ -318,13 +359,20 @@ public final class SudokuSolverDLX {
         c.L.R = c;
     }
 
-    @Deprecated
-    private void selectRow(Node row) {
+    private final Consumer<Node> selectRow = row -> {
         // choose the row by covering all its columns (Algorithm X primary operation)
         solution[solutionPtr++] = row.rowId;
-        for (Node j = row.R; j != row; j = j.R) cover(j.C);
+        Stream.iterate(row.R, j -> j != row, j -> j.R).forEach(j -> cover(j.C));
         cover(row.C);
-    }
+    };
+
+//    @Deprecated <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< REPLACED
+//    private void selectRow(Node row) {
+//        // choose the row by covering all its columns (Algorithm X primary operation)
+//        solution[solutionPtr++] = row.rowId;
+//        for (Node j = row.R; j != row; j = j.R) cover(j.C);
+//        cover(row.C);
+//    }
 
     /*private void deselectRow(Node row) {
         uncover(row.C);
@@ -332,20 +380,20 @@ public final class SudokuSolverDLX {
         solutionPtr--;
     }*/
 
-    @Deprecated
-    private Column chooseColumnHeuristic() {
-        // choose column with smallest size (min branching)
-        Column best = null;
-        int min = Integer.MAX_VALUE;
-        for (Column c = (Column) header.R; c != header; c = (Column) c.R) {
-            if (c.size < min) {
-                min = c.size;
-                best = c;
-                if (min == 0) break;
-            }
-        }
-        return best;
-    }
+//    @Deprecated <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< REPLACED
+//    private Column chooseColumnHeuristic() {
+//        // choose column with smallest size (min branching)
+//        Column best = null;
+//        int min = Integer.MAX_VALUE;
+//        for (Column c = (Column) header.R; c != header; c = (Column) c.R) {
+//            if (c.size < min) {
+//                min = c.size;
+//                best = c;
+//                if (min == 0) break;
+//            }
+//        }
+//        return best;
+//    }
 
     /* ===================== Search variants ===================== */
 
@@ -453,7 +501,7 @@ public final class SudokuSolverDLX {
 
             if (f == null) {
                 // DESCEND: choose column, cover it, start with its first row
-                c = chooseColumnHeuristic();
+                c = chooseColumnHeuristic.get();
                 if (c == null || c.size == 0) {
                     // dead end at root
                     continue;
@@ -544,7 +592,7 @@ public final class SudokuSolverDLX {
                 Node r;
 
                 if (f == null) {
-                    c = chooseColumnHeuristic();
+                    c = chooseColumnHeuristic.get();
                     if (c == null || c.size == 0) {
                         // dead end at root
                         continue;
@@ -582,7 +630,7 @@ public final class SudokuSolverDLX {
                 Frame f = stack.get(i);
                 if (f != null) {
                     // undo a partially selected row and its column if needed
-                    uncoverChain(f.r, f.c);
+                    uncoverChain.accept(f.r, f.c);
                 }
             }
         }
@@ -598,7 +646,7 @@ public final class SudokuSolverDLX {
             if (header.R == header) {
                 int[][] sol = new int[N][N];
                 for (int r = 0; r < N; r++) Arrays.fill(sol[r], 0);
-                applySolutionToBoard(sol);
+                applySolutionToBoard.accept(sol);
                 solutionConsumer.accept(sol);
                 solutionCount++;
 
@@ -635,7 +683,7 @@ public final class SudokuSolverDLX {
             Node r;
 
             if (f == null) {
-                c = chooseColumnHeuristic();
+                c = chooseColumnHeuristic.get();
                 if (c == null || c.size == 0) {
                     // dead end at root
                     continue;
@@ -669,12 +717,12 @@ public final class SudokuSolverDLX {
         }
     }
 
-    @Deprecated
-    private void uncoverChain(Node r, Column c) {
-        // helper for early stop unwinding
-        for (Node j = r.L; j != r; j = j.L) uncover(j.C);
-        uncover(c);
-    }
+//    @Deprecated <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< REPLACED
+//    private void uncoverChain(Node r, Column c) {
+//        // helper for early stop unwinding
+//        for (Node j = r.L; j != r; j = j.L) uncover(j.C);
+//        uncover(c);
+//    }
 
     private static final class StopSignal extends RuntimeException {
         private static final long serialVersionUID = 1L;
@@ -684,23 +732,23 @@ public final class SudokuSolverDLX {
 
     /* ===================== Solution materialization ===================== */
 
-    @Deprecated
-    private void writeSolutionToBoard(int[][] board) {
-        // start by clearing; then place all selected rows (givens + found)
-        for (int i = 0; i < N; i++) Arrays.fill(board[i], 0);
-        applySolutionToBoard(board);
-    }
+//    @Deprecated <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< REPLACED
+//    private void writeSolutionToBoard(int[][] board) {
+//        // start by clearing; then place all selected rows (givens + found)
+//        for (int i = 0; i < N; i++) Arrays.fill(board[i], 0);
+//        applySolutionToBoard(board);
+//    }
 
-    @Deprecated
-    private void applySolutionToBoard(int[][] board) {
-        for (int i = 0; i < solutionPtr; i++) {
-            int rowId = solution[i];
-            int r = optRowR[rowId];
-            int c = optRowC[rowId];
-            int d = optRowD[rowId];
-            board[r][c] = d;
-        }
-    }
+//    @Deprecated <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<< REPLACED
+//    private void applySolutionToBoard(int[][] board) {
+//        for (int i = 0; i < solutionPtr; i++) {
+//            int rowId = solution[i];
+//            int r = optRowR[rowId];
+//            int c = optRowC[rowId];
+//            int d = optRowD[rowId];
+//            board[r][c] = d;
+//        }
+//    }
 
     /* ===================== Utilities ===================== */
 
